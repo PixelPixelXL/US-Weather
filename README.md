@@ -1,30 +1,27 @@
 # US Weather Monitor 🌩️
 
-A Python web dashboard for monitoring official United States weather hazards.
+A lightweight Python web dashboard for monitoring official United States weather hazards.
 
 ## Features
 
 - **NWS active alerts:** filter current alerts by state and search event/location text.
 - **SPC outlooks:** Day 1–8 convective outlooks, severe-weather probabilities, fire-weather outlooks, mesoscale discussions and watch products.
-- **NEXRAD radar:** embedded National Weather Service radar viewer with a full-screen link.
+- **NEXRAD radar:** NWS radar viewer with a full-screen link and embedded view.
 
-## Run locally
+## Run locally (Termux, Linux, macOS, Windows)
 
 Python 3.10 or newer is recommended.
 
 ```bash
 git clone https://github.com/PixelPixelXL/US-Weather.git
 cd US-Weather
-python -m venv .venv
-# Linux / macOS:
-source .venv/bin/activate
-# Windows PowerShell:
-# .venv\\Scripts\\Activate.ps1
 python -m pip install -r requirements.txt
-streamlit run app.py
+python app.py
 ```
 
-Open the local URL printed by Streamlit (usually http://localhost:8501).
+Open http://127.0.0.1:5000 in your browser.
+
+On Android/Termux, keep the Termux session running while using the local web app.
 
 ## Data sources
 
@@ -36,7 +33,7 @@ This dashboard displays official source products. It does not issue warnings or 
 
 ## Deployment
 
-Deploy on [Streamlit Community Cloud](https://share.streamlit.io/) by selecting this repository and setting the main file to `app.py`.
+The app is a Flask server. It can be deployed to a Python-compatible host using the start command `python app.py` (configure the host's required port/bind address if deploying externally).
 
 ## License
 
