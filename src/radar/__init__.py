@@ -1,0 +1,1 @@
+"""Radar viewer configuration."""
