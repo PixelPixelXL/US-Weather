@@ -1,89 +1,126 @@
-"""US Weather Monitor — Streamlit dashboard for US weather hazards."""
+"""US Weather Monitor — lightweight Flask dashboard."""
 from __future__ import annotations
 
-import streamlit as st
-import streamlit.components.v1 as components
-
+from flask import Flask, render_template_string, request
 from src.alerts.nws_alerts import fetch_active_alerts
 from src.outlooks.spc import OUTLOOK_PAGES
 from src.radar.nexrad import RADAR_URL
 
-st.set_page_config(page_title="US Weather Monitor", page_icon="🌩️", layout="wide")
+app = Flask(__name__)
 
-st.markdown("""
-<style>
-  .block-container {padding-top: 1.5rem; max-width: 1500px;}
-  .hero {padding: 1.2rem 1.4rem; border-radius: 14px;
-         background: linear-gradient(120deg,#10243b,#174b69); color: white; margin-bottom: 1rem;}
-  .hero h1 {margin:0; color:white;} .hero p {margin:.35rem 0 0; color:#d5e8f5;}
-  [data-testid="stMetric"] {background:rgba(128,128,128,.08); padding:12px; border-radius:10px;}
-</style>
-""", unsafe_allow_html=True)
+PAGE = """
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>US Weather Monitor</title>
+  <style>
+    :root { color-scheme: dark; --bg:#091522; --panel:#122438; --muted:#a9bdce; --accent:#55c4e8; }
+    * { box-sizing:border-box; }
+    body { margin:0; font:16px/1.5 system-ui,sans-serif; background:var(--bg); color:#eef6fc; }
+    header { padding:26px max(20px,calc((100% - 1100px)/2)); background:linear-gradient(120deg,#10243b,#174b69); }
+    h1 { margin:0; font-size:clamp(1.6rem,4vw,2.3rem); }
+    header p { margin:6px 0 0; color:#d5e8f5; }
+    nav { display:flex; flex-wrap:wrap; gap:10px; padding:14px 20px; background:#0d1d2d; border-bottom:1px solid #263c50; }
+    nav a,.button { color:#06131d; background:var(--accent); padding:9px 13px; border-radius:8px; text-decoration:none; font-weight:650; }
+    nav a.active { outline:2px solid white; }
+    main { max-width:1100px; margin:24px auto; padding:0 18px 40px; }
+    .panel,.alert { background:var(--panel); border:1px solid #263c50; border-radius:12px; padding:17px; margin:14px 0; }
+    .muted,small { color:var(--muted); }
+    input { background:#091522; color:white; border:1px solid #466078; border-radius:7px; padding:10px; min-width:0; }
+    form { display:flex; flex-wrap:wrap; gap:10px; align-items:end; }
+    label { display:grid; gap:5px; color:var(--muted); }
+    .alert h3 { margin:0 0 6px; }
+    .alert p { white-space:pre-wrap; }
+    iframe { width:100%; min-height:70vh; border:1px solid #263c50; border-radius:10px; background:white; }
+    a { color:#75d6f4; } .button { display:inline-block; color:#06131d; margin:6px 6px 6px 0; }
+    @media(max-width:600px) { form label { width:100%; } input { width:100%; } }
+  </style>
+</head>
+<body>
+<header><h1>🌩️ US Weather Monitor</h1><p>United States · Official NWS alerts · SPC outlooks · NEXRAD radar</p></header>
+<nav>
+  <a class="{{ 'active' if page == 'Overview' else '' }}" href="/">Overview</a>
+  <a class="{{ 'active' if page == 'NWS Alerts' else '' }}" href="/alerts">NWS Alerts</a>
+  <a class="{{ 'active' if page == 'SPC Outlooks' else '' }}" href="/outlooks">SPC Outlooks</a>
+  <a class="{{ 'active' if page == 'NEXRAD Radar' else '' }}" href="/radar">NEXRAD Radar</a>
+</nav>
+<main>
+{% if page in ['Overview', 'NWS Alerts'] %}
+  <h2>Active National Weather Service alerts</h2>
+  <form method="get" action="/alerts" class="panel">
+    <label>State code (optional)<input name="state" value="{{ state }}" maxlength="2" placeholder="OK, TX, FL"></label>
+    <label>Search event or location<input name="q" value="{{ q }}" placeholder="Tornado Warning, county…"></label>
+    <button class="button" type="submit">Filter alerts</button>
+  </form>
+  {% if error %}<div class="panel">⚠️ {{ error }}</div>
+  {% else %}
+    <p class="muted">{{ alerts|length }} active alert(s) returned{% if q %}, filtered by “{{ q }}”{% endif %}.</p>
+    {% for a in alerts %}
+      <article class="alert">
+        <h3>{{ a.get('event','Weather alert') }} · {{ a.get('severity','Unknown') }}</h3>
+        <p>{{ a.get('headline') or a.get('areaDesc','Details unavailable') }}</p>
+        <small>Area: {{ a.get('areaDesc','Not specified') }} · Expires: {{ a.get('expires','Not specified') }}</small>
+        {% if a.get('description') %}<details><summary>Full description</summary><p>{{ a.get('description') }}</p></details>{% endif %}
+        {% if a.get('instruction') %}<details><summary>Instructions</summary><p>{{ a.get('instruction') }}</p></details>{% endif %}
+        {% if a.get('web') %}<p><a href="{{ a.get('web') }}" target="_blank" rel="noopener">Open official NWS alert ↗</a></p>{% endif %}
+      </article>
+    {% else %}<div class="panel">No alerts match these filters.</div>{% endfor %}
+  {% endif %}
+  {% if page == 'Overview' %}
+    <section class="panel"><h2>Quick access</h2>
+      <a class="button" href="https://www.spc.noaa.gov/products/outlook/">SPC Convective Outlooks</a>
+      <a class="button" href="https://www.spc.noaa.gov/products/watch/">SPC Watches</a>
+      <a class="button" href="{{ radar_url }}">NWS Radar</a>
+    </section>
+  {% endif %}
+{% elif page == 'SPC Outlooks' %}
+  <h2>Storm Prediction Center (SPC)</h2>
+  <p class="muted">Official convective, probabilistic, fire-weather and mesoscale products.</p>
+  {% for name, url in outlooks.items() %}
+    <section class="panel"><strong>{{ name }}</strong><p><a href="{{ url }}" target="_blank" rel="noopener">Open official SPC product ↗</a></p></section>
+  {% endfor %}
+{% elif page == 'NEXRAD Radar' %}
+  <h2>NWS Radar — United States</h2>
+  <p><a class="button" href="{{ radar_url }}" target="_blank" rel="noopener">Open full-screen NWS radar ↗</a></p>
+  <iframe src="{{ radar_url }}" title="National Weather Service radar" loading="lazy"></iframe>
+  <p class="muted">If the embedded viewer does not load, use the full-screen link.</p>
+{% endif %}
+<p class="muted">Sources: NOAA / National Weather Service and Storm Prediction Center. Refresh the page for updated data.</p>
+</main></body></html>
+"""
 
-st.markdown('<div class="hero"><h1>🌩️ US Weather Monitor</h1><p>United States · Official NWS alerts · SPC outlooks · NEXRAD radar</p></div>', unsafe_allow_html=True)
-
-with st.sidebar:
-    st.title("Navigation")
-    page = st.radio("Sections", ["Overview", "NWS Alerts", "SPC Outlooks", "NEXRAD Radar"])
-    st.divider()
-    st.caption("Data from NOAA / National Weather Service and Storm Prediction Center.")
-    st.caption("Refresh the page to retrieve the latest products.")
-
-if page in ("Overview", "NWS Alerts"):
-    st.subheader("Active National Weather Service alerts")
-    col1, col2 = st.columns([1, 2])
-    with col1:
-        state = st.text_input("Filter by state (2-letter code)", placeholder="e.g. OK, TX, FL").strip().upper()
-    with col2:
-        search = st.text_input("Search alert type or location", placeholder="Tornado Warning, county, city…").strip().lower()
-    with st.spinner("Retrieving active NWS alerts…"):
-        alerts, error = fetch_active_alerts(state=state or None)
-    if error:
-        st.error(error)
+def render_page(page: str, state: str = "", q: str = ""):
+    alerts, error = fetch_active_alerts(state=state.strip().upper() or None) if page in ("Overview", "NWS Alerts") else ([], None)
+    if q and not error:
+        needle = q.lower()
+        alerts = [a.get("properties", a) for a in alerts]
+        alerts = [a for a in alerts if needle in " ".join(
+            str(a.get(k, "")) for k in ("event", "areaDesc", "headline", "description")
+        ).lower()]
     else:
-        st.metric("Active alerts returned", len(alerts))
-        if search:
-            alerts = [a for a in alerts if search in " ".join([
-                a.get("event", ""), a.get("areaDesc", ""), a.get("headline", ""), a.get("description", "")
-            ]).lower()]
-        if not alerts:
-            st.info("No alerts match these filters.")
-        for alert in alerts:
-            props = alert.get("properties", alert)
-            event = props.get("event", "Weather alert")
-            severity = props.get("severity", "Unknown")
-            headline = props.get("headline") or props.get("areaDesc", "Details unavailable")
-            with st.expander(f"{event} · {severity} — {headline[:120]}"):
-                st.write("**Area:**", props.get("areaDesc", "Not specified"))
-                st.write("**Issued:**", props.get("sent", "Not specified"))
-                st.write("**Effective:**", props.get("effective", "Not specified"))
-                st.write("**Expires:**", props.get("expires", "Not specified"))
-                if props.get("instruction"):
-                    st.info(props["instruction"])
-                if props.get("description"):
-                    st.write(props["description"])
-                if props.get("web"):
-                    st.link_button("Open official NWS alert", props["web"])
-    if page == "Overview":
-        st.divider()
-        st.subheader("Quick access")
-        a, b, c = st.columns(3)
-        a.link_button("SPC Convective Outlooks", "https://www.spc.noaa.gov/products/outlook/")
-        b.link_button("SPC Watches", "https://www.spc.noaa.gov/products/watch/")
-        c.link_button("NWS Radar", RADAR_URL)
+        alerts = [a.get("properties", a) for a in alerts]
+    return render_template_string(
+        PAGE, page=page, alerts=alerts, error=error, state=state, q=q,
+        outlooks=OUTLOOK_PAGES, radar_url=RADAR_URL
+    )
 
-elif page == "SPC Outlooks":
-    st.subheader("Storm Prediction Center (SPC)")
-    st.write("Official convective, probabilistic, fire-weather and mesoscale products.")
-    product = st.selectbox("Product", list(OUTLOOK_PAGES))
-    url = OUTLOOK_PAGES[product]
-    st.link_button("Open this product at the SPC", url)
-    components.iframe(url, height=760, scrolling=True)
-    st.caption("SPC products may be updated during the day. The official page is the source of record.")
+@app.get("/")
+def overview():
+    return render_page("Overview")
 
-elif page == "NEXRAD Radar":
-    st.subheader("NWS Radar — United States")
-    st.write("Interactive radar viewer from the National Weather Service.")
-    st.link_button("Open full-screen NWS radar", RADAR_URL)
-    components.iframe(RADAR_URL, height=780, scrolling=True)
-    st.caption("Radar availability and refresh intervals depend on the NWS radar network.")
+@app.get("/alerts")
+def alert_page():
+    return render_page("NWS Alerts", request.args.get("state", ""), request.args.get("q", ""))
+
+@app.get("/outlooks")
+def outlook_page():
+    return render_page("SPC Outlooks")
+
+@app.get("/radar")
+def radar_page():
+    return render_page("NEXRAD Radar")
+
+if __name__ == "__main__":
+    app.run(host="127.0.0.1", port=5000, debug=False)
